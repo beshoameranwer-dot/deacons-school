@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#5b1e2b">
+<title>مدرسة الشمامسة</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="splash">
+  <div class="hero" id="hero"><div class="cross">✝</div><h1>مدرسة الشمامسة</h1><p>ابتهجوا في الرب كل حين</p></div>
+  <form id="login" class="card">
+    <label>اسم المستخدم<input id="u" autocomplete="username" autocapitalize="none" required></label>
+    <label>كلمة المرور<input id="p" type="password" autocomplete="current-password" required></label>
+    <button class="btn" type="submit">تسجيل الدخول</button>
+    <div id="err" class="err"></div>
+  </form>
+</section>
+<main id="app" hidden>
+  <header><b id="title">مدرسة الشمامسة</b><span id="who"></span><button class="link" id="out">خروج</button></header>
+  <nav id="tabs"></nav>
+  <div id="view"></div>
+</main>
+<div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
