@@ -8,6 +8,7 @@ const SUBJECTS = ["الألحان", "القبطي", "الطقس", "المحفو�
 const toEmail = (u) => (u.includes("@") ? u.trim() : `${u.trim().toLowerCase()}@${C.EMAIL_DOMAIN}`);
 let me = null; // {id, role, name}
 let tab = "home";
+let forceStudent = false; // يعرض واجهة الطالب لخادم مسجّل طالبًا
 if (C.HERO_IMAGE) { const h = $("#hero"); h.classList.add("img"); h.style.backgroundImage = `url("${C.HERO_IMAGE}")`; }
 
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2600); }
@@ -29,7 +30,8 @@ async function boot() {
   if (!session) return;
   const { data: r } = await sb.from("user_roles").select("role,full_name").eq("user_id", session.user.id).maybeSingle();
   if (!r) { await sb.auth.signOut(); $("#err").textContent = "هذا الحساب بدون صلاحية. راجع الإدارة."; return; }
-  me = { id: session.user.id, role: r.role, name: r.full_name };
+  const { data: mm } = r.role === "student" ? { data: [] } : await sb.from("class_members").select("class_id").eq("profile_id", session.user.id).limit(1);
+  me = { id: session.user.id, role: r.role, name: r.full_name, member: !!(mm && mm.length) };
   $("#splash").hidden = true; $("#app").hidden = false;
   $("#who").textContent = `${me.name} · ${ROLES[me.role]}`;
   $("#title").textContent = isSup() ? "إدارة مدرسة الشمامسة" : "مدرسة الشمامسة";
@@ -41,14 +43,16 @@ const TABS = () => {
   if (me.role === "student") return [["home", "صفحتي"], ["schedule", "الجدول"], ["curriculum", "المناهج"], ["assignments", "الواجبات"], ["attendance", "حضوري"], ["grades", "درجاتي"]];
   t.push(["grades", "الدرجات"]);
   if (isSup()) t.push(["students", "الطلاب"], ["staff", "الخدام"], ["staffatt", "حضور الخدام"], ["classes", "الفصول"]);
+  if (me.member) t.push(["s_attendance", "حضوري كطالب"], ["s_assignments", "واجباتي كطالب"], ["s_grades", "درجاتي كطالب"]);
   if (isStaff()) t.push(["import", "استيراد Excel"]);
   return t.filter(([k]) => k !== "import" || isSup());
 };
 function buildTabs() { $("#tabs").innerHTML = TABS().map(([k, l]) => `<button data-k="${k}">${l}</button>`).join(""); $("#tabs").onclick = (e) => e.target.dataset.k && go(e.target.dataset.k); }
 function go(k) {
-  tab = k; document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
+  tab = k; forceStudent = k.startsWith("s_"); const key = forceStudent ? k.slice(2) : k;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
   $("#view").innerHTML = '<p class="mut" style="padding:16px">جارٍ التحميل…</p>';
-  ({ home, schedule, curriculum, assignments, attendance, students, staff, staffatt, grades, classes, import: importView })[k]();
+  ({ home, schedule, curriculum, assignments, attendance, students, staff, staffatt, grades, classes, import: importView })[key]();
 }
 const view = (h) => ($("#view").innerHTML = h);
 const fmtD = (d) => (d ? new Date(d + "T00:00").toLocaleDateString("ar-EG", { day: "numeric", month: "numeric" }) : "");
@@ -119,7 +123,7 @@ async function classPicker(cb) {
   $("#cp").onchange = () => cb($("#cp").value); cb($("#cp").value);
 }
 async function attendance() {
-  if (me.role === "student") {
+  if (me.role === "student" || forceStudent) {
     const rows = await q(sb.from("attendance_records").select("status, schedule_items(session_date,subject)").eq("student_id", me.id));
     const p = rows.filter((r) => r.status === "present").length;
     return view(`<div class="card"><h3>نسبة حضوري: <span class="ok">${rows.length ? Math.round((p / rows.length) * 100) : 0}%</span></h3><div class="tw"><table><tr><th>التاريخ</th><th>المادة</th><th>الحالة</th></tr>${rows.map((r) => `<tr><td>${fmtD(r.schedule_items?.session_date)}</td><td>${esc(r.schedule_items?.subject)}</td><td>${r.status === "present" ? '<span class="ok">حاضر</span>' : r.status === "excused" ? "معتذر" : '<span class="bad">غائب</span>'}</td></tr>`).join("")}</table></div></div>`);
@@ -137,7 +141,7 @@ async function attendance() {
 
 /* ---------- الواجبات (من 5 درجات) ---------- */
 async function assignments() {
-  if (me.role === "student") {
+  if (me.role === "student" || forceStudent) {
     const [as, sub] = await Promise.all([q(sb.from("assignments").select("*").order("due_date")), q(sb.from("assignment_submissions").select("*").eq("student_id", me.id))]);
     const sm = Object.fromEntries(sub.map((s) => [s.assignment_id, s])); const tot = sub.reduce((a, s) => a + (+s.grade || 0), 0);
     return view(`<div class="card"><h3>مجموع الواجبات: ${tot}</h3><div class="tw"><table><tr><th>الواجب</th><th>التسليم</th><th>الحالة</th><th>الدرجة</th></tr>${as.map((a) => `<tr><td>${esc(a.title)}</td><td>${fmtD(a.due_date)}</td><td>${sm[a.id] ? '<span class="ok">تم</span>' : '<span class="bad">لم يُسلَّم</span>'}</td><td>${sm[a.id]?.grade ?? "—"} / ${a.max_grade}</td></tr>`).join("")}</table></div></div>`);
@@ -197,11 +201,15 @@ async function students() {
 }
 async function staff() {
   const rows = await q(sb.from("profiles").select("*").in("role", ["leader", "servant", "secretary", "assistant_secretary"]).order("full_name"));
+  const [cls, mem] = await Promise.all([q(sb.from("classes").select("id,name").order("name")), q(sb.from("class_members").select("profile_id,class_id"))]);
+  const cm = Object.fromEntries(mem.map((m) => [m.profile_id, m.class_id]));
   const roleOpts = [["servant", "خادم"], ["assistant_secretary", "مساعد أمين خدمة"], ["secretary", "أمين خدمة"], ...(me.role === "leader" ? [["leader", "مدير التطبيق"]] : [])];
-  view(`${addForm("servant")}<div class="card tw"><h3>الخدام والإدارة (${rows.length})</h3><table><tr><th class="n">الاسم</th><th>التصنيف</th><th>هاتف</th></tr>
-  ${rows.map((s) => `<tr><td class="n">${ed(s.id, "full_name", s.full_name, s.role === "leader" && me.role !== "leader")}</td><td><select data-r="${s.id}" ${s.role === "leader" && me.role !== "leader" ? "disabled" : ""}>${opts(roleOpts, s.role)}</select></td><td>${ed(s.id, "phone", s.phone, s.role === "leader" && me.role !== "leader")}</td></tr>`).join("")}</table></div>`);
+  view(`${addForm("servant")}<div class="card tw"><h3>الخدام والإدارة (${rows.length})</h3><table><tr><th class="n">الاسم</th><th>التصنيف</th><th>هاتف</th><th>طالب في فصل</th></tr>
+  ${rows.map((s) => `<tr><td class="n">${ed(s.id, "full_name", s.full_name, s.role === "leader" && me.role !== "leader")}</td><td><select data-r="${s.id}" ${s.role === "leader" && me.role !== "leader" ? "disabled" : ""}>${opts(roleOpts, s.role)}</select></td><td>${ed(s.id, "phone", s.phone, s.role === "leader" && me.role !== "leader")}</td><td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td></tr>`).join("")}</table></div>`);
   bindAdd("servant", staff);
-  $("#view").onchange = async (e) => { const t = e.target; if (t.dataset.f) return saveField(t); if (!t.dataset.r) return; const a = await sb.from("user_roles").update({ role: t.value }).eq("user_id", t.dataset.r); const b = await sb.from("profiles").update({ role: t.value }).eq("id", t.dataset.r); a.error || b.error ? toast((a.error || b.error).message) : toast("تم تغيير التصنيف"); };
+  $("#view").onchange = async (e) => { const t = e.target; if (t.dataset.f) return saveField(t);
+    if (t.dataset.m) { await sb.from("class_members").delete().eq("profile_id", t.dataset.m); if (t.value) { const { error } = await sb.from("class_members").insert({ profile_id: t.dataset.m, class_id: t.value }); return error ? toast(error.message) : toast("تم تسجيله طالبًا في الفصل"); } return toast("تم إلغاء تسجيله كطالب"); }
+    if (!t.dataset.r) return; const a = await sb.from("user_roles").update({ role: t.value }).eq("user_id", t.dataset.r); const b = await sb.from("profiles").update({ role: t.value }).eq("id", t.dataset.r); a.error || b.error ? toast((a.error || b.error).message) : toast("تم تغيير التصنيف"); };
 }
 async function classes() {
   const rows = await q(sb.from("classes").select("*").order("name"));
@@ -243,7 +251,7 @@ async function staffatt() {
 /* ---------- الدرجات (تعديلها لمدير التطبيق فقط) ---------- */
 async function grades() {
   const tbl = (rows, term) => { const g = {}; rows.filter((r) => r.term === term).forEach((r) => (g[r.subject] = r)); const tot = SUBJECTS.reduce((a, s) => a + (+g[s]?.grade || 0), 0), mx = SUBJECTS.reduce((a, s) => a + (+(g[s]?.max_grade ?? 20)), 0); return { g, tot, mx }; };
-  if (me.role === "student") {
+  if (me.role === "student" || forceStudent) {
     const rows = await q(sb.from("term_grades").select("*").eq("student_id", me.id));
     return view([1, 2, 3].map((t) => { const { g, tot, mx } = tbl(rows, t); return `<div class="card"><h3>الترم ${t} — المجموع ${tot} / ${mx}</h3><div class="tw"><table><tr>${SUBJECTS.map((s) => `<th>${s}</th>`).join("")}</tr><tr>${SUBJECTS.map((s) => `<td>${g[s] ? g[s].grade + " / " + g[s].max_grade : "—"}</td>`).join("")}</tr></table></div></div>`; }).join(""));
   }
