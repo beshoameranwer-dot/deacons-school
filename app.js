@@ -36,6 +36,8 @@ async function boot() {
   $("#who").textContent = `${me.name} · ${ROLES[me.role]}`;
   $("#title").textContent = isSup() ? "إدارة مدرسة الشمامسة" : "مدرسة الشمامسة";
   buildTabs(); go("home");
+  if (!$("#mypw")) { const b = document.createElement("button"); b.id = "mypw"; b.className = "link"; b.textContent = "كلمة مروري"; $("#out").before(b);
+    b.onclick = async () => { const pw = prompt("كلمة المرور الجديدة (6 أحرف على الأقل):"); if (!pw) return; if (pw.length < 6) return toast("كلمة المرور 6 أحرف على الأقل"); const { error } = await sb.auth.updateUser({ password: pw }); error ? toast(error.message) : toast("تم تغيير كلمة مرورك"); }; }
 }
 
 const TABS = () => {
@@ -187,6 +189,14 @@ function bindDelete(refresh) {
   const box = $("#view .tw"), btn = $("#delsel"), all = $("#selall");
   const sync = () => { const n = box.querySelectorAll(".sel:checked").length; btn.disabled = !n; btn.textContent = `حذف المحدّدين (${n})`; };
   box.addEventListener("change", (e) => { if (e.target.id === "selall") box.querySelectorAll(".sel:not(:disabled)").forEach((c) => (c.checked = all.checked)); if (e.target.id === "selall" || e.target.classList.contains("sel")) sync(); });
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-pw]"); if (!b) return;
+    const pw = prompt("كلمة المرور الجديدة (6 أحرف على الأقل):"); if (!pw) return;
+    if (pw.length < 6) return toast("كلمة المرور 6 أحرف على الأقل");
+    try { const { data: { session } } = await sb.auth.getSession();
+      const r = await fetch(`${C.SUPABASE_URL}/functions/v1/set-password`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}`, apikey: C.SUPABASE_KEY }, body: JSON.stringify({ id: b.dataset.pw, password: pw }) });
+      const j = await r.json().catch(() => ({})); r.ok ? toast("تم تغيير كلمة المرور") : toast(j.error || "تعذر التغيير"); } catch (er) { toast(er.message); }
+  });
   btn.onclick = async () => {
     const ids = [...box.querySelectorAll(".sel:checked")].map((c) => c.dataset.id);
     if (!ids.length || !confirm(`سيتم حذف ${ids.length} حساب نهائيًا مع حضورهم وواجباتهم ودرجاتهم، ولا يمكن التراجع. هل أنت متأكد؟`)) return;
@@ -210,9 +220,9 @@ async function students() {
   const [rows, cls] = await Promise.all([q(sb.from("profiles").select("*").eq("role", "student").order("full_name")), q(sb.from("classes").select("id,name"))]);
   const mem = await q(sb.from("class_members").select("profile_id,class_id"));
   const cm = Object.fromEntries(mem.map((m) => [m.profile_id, m.class_id]));
-  view(`${addForm("student")}<div class="card tw"><h3>الطلاب (${rows.length})</h3>${delBtn()}<table><tr><th class="n"><input type="checkbox" id="selall" style="width:auto;margin:0 0 0 6px">الاسم</th><th>المستوى</th><th>السنة</th><th>الفصل</th><th>هاتف</th><th>ولي الأمر</th></tr>
+  view(`${addForm("student")}<div class="card tw"><h3>الطلاب (${rows.length})</h3>${delBtn()}<table><tr><th class="n"><input type="checkbox" id="selall" style="width:auto;margin:0 0 0 6px">الاسم</th><th>المستوى</th><th>السنة</th><th>الفصل</th><th>هاتف</th><th>ولي الأمر</th><th>كلمة المرور</th></tr>
   ${rows.map((s) => `<tr><td class="n">${selBox(s.id)}${ed(s.id, "full_name", s.full_name)}</td><td><select data-f="level" data-id="${s.id}">${opts(LEVELS, s.level)}</select></td><td><select data-f="level_year" data-id="${s.id}">${opts([1, 2, 3, 4], s.level_year)}</select></td>
-  <td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td><td>${ed(s.id, "phone", s.phone)}</td><td>${ed(s.id, "guardian_phone", s.guardian_phone)}</td></tr>`).join("")}</table></div>`);
+  <td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td><td>${ed(s.id, "phone", s.phone)}</td><td>${ed(s.id, "guardian_phone", s.guardian_phone)}</td><td><button class="btn sm ghost" data-pw="${s.id}">تعيين</button></td></tr>`).join("")}</table></div>`);
   bindAdd("student", students); bindDelete(students);
   $("#view").onchange = async (e) => { const t = e.target;
     if (t.dataset.f) return saveField(t);
@@ -223,8 +233,8 @@ async function staff() {
   const [cls, mem] = await Promise.all([q(sb.from("classes").select("id,name").order("name")), q(sb.from("class_members").select("profile_id,class_id"))]);
   const cm = Object.fromEntries(mem.map((m) => [m.profile_id, m.class_id]));
   const roleOpts = [["servant", "خادم"], ["assistant_secretary", "مساعد أمين خدمة"], ["secretary", "أمين خدمة"], ...(me.role === "leader" ? [["leader", "مدير التطبيق"]] : [])];
-  view(`${addForm("servant")}<div class="card tw"><h3>الخدام والإدارة (${rows.length})</h3>${delBtn()}<table><tr><th class="n"><input type="checkbox" id="selall" style="width:auto;margin:0 0 0 6px">الاسم</th><th>التصنيف</th><th>هاتف</th><th>طالب في فصل</th></tr>
-  ${rows.map((s) => `<tr><td class="n">${selBox(s.id, s.id === me.id || (s.role === "leader" && me.role !== "leader"))}${ed(s.id, "full_name", s.full_name, s.role === "leader" && me.role !== "leader")}</td><td><select data-r="${s.id}" ${s.role === "leader" && me.role !== "leader" ? "disabled" : ""}>${opts(roleOpts, s.role)}</select></td><td>${ed(s.id, "phone", s.phone, s.role === "leader" && me.role !== "leader")}</td><td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td></tr>`).join("")}</table></div>`);
+  view(`${addForm("servant")}<div class="card tw"><h3>الخدام والإدارة (${rows.length})</h3>${delBtn()}<table><tr><th class="n"><input type="checkbox" id="selall" style="width:auto;margin:0 0 0 6px">الاسم</th><th>التصنيف</th><th>هاتف</th><th>طالب في فصل</th><th>كلمة المرور</th></tr>
+  ${rows.map((s) => `<tr><td class="n">${selBox(s.id, s.id === me.id || (s.role === "leader" && me.role !== "leader"))}${ed(s.id, "full_name", s.full_name, s.role === "leader" && me.role !== "leader")}</td><td><select data-r="${s.id}" ${s.role === "leader" && me.role !== "leader" ? "disabled" : ""}>${opts(roleOpts, s.role)}</select></td><td>${ed(s.id, "phone", s.phone, s.role === "leader" && me.role !== "leader")}</td><td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td><td><button class="btn sm ghost" data-pw="${s.id}" ${s.role === "leader" && me.role !== "leader" && s.id !== me.id ? "disabled" : ""}>تعيين</button></td></tr>`).join("")}</table></div>`);
   bindAdd("servant", staff); bindDelete(staff);
   $("#view").onchange = async (e) => { const t = e.target; if (t.dataset.f) return saveField(t);
     if (t.dataset.m) { await sb.from("class_members").delete().eq("profile_id", t.dataset.m); if (t.value) { const { error } = await sb.from("class_members").insert({ profile_id: t.dataset.m, class_id: t.value }); return error ? toast(error.message) : toast("تم تسجيله طالبًا في الفصل"); } return toast("تم إلغاء تسجيله كطالب"); }
