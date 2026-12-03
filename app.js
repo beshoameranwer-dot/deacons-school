@@ -165,31 +165,43 @@ function addForm(role) {
   <label>الاسم<input name="full_name" required></label><label>اسم المستخدم (إنجليزي)<input name="username" required pattern="[A-Za-z0-9._-]{3,30}"></label>
   <label>كلمة المرور<input name="password" type="password" minlength="6" required></label><label>الهاتف<input name="phone"></label>
   ${role === "student" ? `<label>العمر<input name="age" type="number"></label><label>العنوان<input name="address"></label><label>هاتف ولي الأمر<input name="guardian_phone"></label>
-  <label>المستوى<select name="level">${opts(LEVELS)}</select></label><label>سنة المستوى<select name="level_year">${opts([1, 2, 3, 4])}</select></label>` : `<label>الدور<select name="role">${opts([["servant", "خادم"], ["assistant_secretary", "مساعد أمين خدمة"], ["secretary", "أمين خدمة"]])}</select></label>`}</div>
+  <label>المستوى<select name="level">${opts(LEVELS)}</select></label><label>سنة المستوى<select name="level_year">${opts([1, 2, 3, 4])}</select></label>` : `<label>الدور<select name="role">${opts([["servant", "خادم"], ["assistant_secretary", "مساعد أمين خدمة"], ["secretary", "أمين خدمة"], ...(me.role === "leader" ? [["leader", "مدير التطبيق"]] : [])])}</select></label>`}</div>
   <button class="btn sm">إضافة</button></form></div>`;
 }
 function bindAdd(role, refresh) {
   $("#nf").onsubmit = async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); d.role = d.role || role; ["age", "level_year"].forEach((k) => d[k] ? (d[k] = +d[k]) : delete d[k]);
     try { await callCreate(d); toast("تمت الإضافة"); refresh(); } catch (er) { toast(er.message); } };
 }
+const ed = (id, f, v, dis) => `<input data-f="${f}" data-id="${id}" value="${esc(v)}" ${dis ? "disabled" : ""} style="min-width:150px">`;
+async function saveField(t) {
+  const f = t.dataset.f, id = t.dataset.id, v = t.value.trim();
+  if (f === "full_name" && !v) { toast("الاسم مطلوب"); return; }
+  const val = f === "level_year" ? +t.value : f === "level" ? t.value : v || null;
+  const a = await sb.from("profiles").update({ [f]: val }).eq("id", id).select("id");
+  if (a.error) return toast(a.error.message);
+  if (!a.data.length) return toast("غير مسموح لك بتعديل هذا الحساب");
+  if (f === "full_name") { const b = await sb.from("user_roles").update({ full_name: v }).eq("user_id", id); if (b.error) return toast(b.error.message); }
+  toast("تم التعديل");
+}
 async function students() {
   const [rows, cls] = await Promise.all([q(sb.from("profiles").select("*").eq("role", "student").order("full_name")), q(sb.from("classes").select("id,name"))]);
   const mem = await q(sb.from("class_members").select("profile_id,class_id"));
   const cm = Object.fromEntries(mem.map((m) => [m.profile_id, m.class_id]));
   view(`${addForm("student")}<div class="card tw"><h3>الطلاب (${rows.length})</h3><table><tr><th class="n">الاسم</th><th>المستوى</th><th>السنة</th><th>الفصل</th><th>هاتف</th><th>ولي الأمر</th></tr>
-  ${rows.map((s) => `<tr><td class="n">${esc(s.full_name)}</td><td><select data-f="level" data-id="${s.id}">${opts(LEVELS, s.level)}</select></td><td><select data-f="level_year" data-id="${s.id}">${opts([1, 2, 3, 4], s.level_year)}</select></td>
-  <td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td><td>${esc(s.phone)}</td><td>${esc(s.guardian_phone)}</td></tr>`).join("")}</table></div>`);
+  ${rows.map((s) => `<tr><td class="n">${ed(s.id, "full_name", s.full_name)}</td><td><select data-f="level" data-id="${s.id}">${opts(LEVELS, s.level)}</select></td><td><select data-f="level_year" data-id="${s.id}">${opts([1, 2, 3, 4], s.level_year)}</select></td>
+  <td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td><td>${ed(s.id, "phone", s.phone)}</td><td>${ed(s.id, "guardian_phone", s.guardian_phone)}</td></tr>`).join("")}</table></div>`);
   bindAdd("student", students);
   $("#view").onchange = async (e) => { const t = e.target;
-    if (t.dataset.f) { const { error } = await sb.from("profiles").update({ [t.dataset.f]: t.dataset.f === "level_year" ? +t.value : t.value }).eq("id", t.dataset.id); error ? toast(error.message) : toast("تم التعديل"); }
+    if (t.dataset.f) return saveField(t);
     if (t.dataset.m !== undefined && t.dataset.m) { await sb.from("class_members").delete().eq("profile_id", t.dataset.m); if (t.value) { const { error } = await sb.from("class_members").insert({ profile_id: t.dataset.m, class_id: t.value }); error ? toast(error.message) : toast("تم تعيين الفصل"); } } };
 }
 async function staff() {
-  const rows = await q(sb.from("profiles").select("*").in("role", ["servant", "secretary", "assistant_secretary"]).order("full_name"));
-  view(`${addForm("servant")}<div class="card tw"><h3>الخدام (${rows.length})</h3><table><tr><th class="n">الاسم</th><th>التصنيف</th><th>هاتف</th></tr>
-  ${rows.map((s) => `<tr><td class="n">${esc(s.full_name)}</td><td><select data-r="${s.id}">${opts([["servant", "خادم"], ["assistant_secretary", "مساعد أمين خدمة"], ["secretary", "أمين خدمة"]], s.role)}</select></td><td>${esc(s.phone)}</td></tr>`).join("")}</table></div>`);
+  const rows = await q(sb.from("profiles").select("*").in("role", ["leader", "servant", "secretary", "assistant_secretary"]).order("full_name"));
+  const roleOpts = [["servant", "خادم"], ["assistant_secretary", "مساعد أمين خدمة"], ["secretary", "أمين خدمة"], ...(me.role === "leader" ? [["leader", "مدير التطبيق"]] : [])];
+  view(`${addForm("servant")}<div class="card tw"><h3>الخدام والإدارة (${rows.length})</h3><table><tr><th class="n">الاسم</th><th>التصنيف</th><th>هاتف</th></tr>
+  ${rows.map((s) => `<tr><td class="n">${ed(s.id, "full_name", s.full_name, s.role === "leader" && me.role !== "leader")}</td><td><select data-r="${s.id}" ${s.role === "leader" && me.role !== "leader" ? "disabled" : ""}>${opts(roleOpts, s.role)}</select></td><td>${ed(s.id, "phone", s.phone, s.role === "leader" && me.role !== "leader")}</td></tr>`).join("")}</table></div>`);
   bindAdd("servant", staff);
-  $("#view").onchange = async (e) => { const t = e.target; if (!t.dataset.r) return; const a = await sb.from("user_roles").update({ role: t.value }).eq("user_id", t.dataset.r); const b = await sb.from("profiles").update({ role: t.value }).eq("id", t.dataset.r); a.error || b.error ? toast((a.error || b.error).message) : toast("تم تغيير التصنيف"); };
+  $("#view").onchange = async (e) => { const t = e.target; if (t.dataset.f) return saveField(t); if (!t.dataset.r) return; const a = await sb.from("user_roles").update({ role: t.value }).eq("user_id", t.dataset.r); const b = await sb.from("profiles").update({ role: t.value }).eq("id", t.dataset.r); a.error || b.error ? toast((a.error || b.error).message) : toast("تم تغيير التصنيف"); };
 }
 async function classes() {
   const rows = await q(sb.from("classes").select("*").order("name"));
