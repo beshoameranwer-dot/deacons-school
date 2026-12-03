@@ -176,6 +176,25 @@ function bindAdd(role, refresh) {
   $("#nf").onsubmit = async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); d.role = d.role || role; ["age", "level_year"].forEach((k) => d[k] ? (d[k] = +d[k]) : delete d[k]);
     try { await callCreate(d); toast("تمت الإضافة"); refresh(); } catch (er) { toast(er.message); } };
 }
+async function callDelete(ids) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch(`${C.SUPABASE_URL}/functions/v1/delete-user`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}`, apikey: C.SUPABASE_KEY }, body: JSON.stringify({ ids }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "تعذر الحذف"); return j;
+}
+const selBox = (id, dis) => `<input type="checkbox" class="sel" data-id="${id}" ${dis ? "disabled" : ""} style="width:auto;margin:0 0 0 6px">`;
+const delBtn = () => `<div style="margin-bottom:8px"><button class="btn sm ghost" id="delsel" disabled>حذف المحدّدين (0)</button></div>`;
+function bindDelete(refresh) {
+  const box = $("#view .tw"), btn = $("#delsel"), all = $("#selall");
+  const sync = () => { const n = box.querySelectorAll(".sel:checked").length; btn.disabled = !n; btn.textContent = `حذف المحدّدين (${n})`; };
+  box.addEventListener("change", (e) => { if (e.target.id === "selall") box.querySelectorAll(".sel:not(:disabled)").forEach((c) => (c.checked = all.checked)); if (e.target.id === "selall" || e.target.classList.contains("sel")) sync(); });
+  btn.onclick = async () => {
+    const ids = [...box.querySelectorAll(".sel:checked")].map((c) => c.dataset.id);
+    if (!ids.length || !confirm(`سيتم حذف ${ids.length} حساب نهائيًا مع حضورهم وواجباتهم ودرجاتهم، ولا يمكن التراجع. هل أنت متأكد؟`)) return;
+    btn.disabled = true;
+    try { const j = await callDelete(ids); toast(j.failed?.length ? `تم حذف ${j.deleted}، وتعذر ${j.failed.length}: ${j.failed[0].error}` : `تم حذف ${j.deleted} حساب`); } catch (er) { toast(er.message); }
+    refresh();
+  };
+}
 const ed = (id, f, v, dis) => `<input data-f="${f}" data-id="${id}" value="${esc(v)}" ${dis ? "disabled" : ""} style="min-width:150px">`;
 async function saveField(t) {
   const f = t.dataset.f, id = t.dataset.id, v = t.value.trim();
@@ -191,10 +210,10 @@ async function students() {
   const [rows, cls] = await Promise.all([q(sb.from("profiles").select("*").eq("role", "student").order("full_name")), q(sb.from("classes").select("id,name"))]);
   const mem = await q(sb.from("class_members").select("profile_id,class_id"));
   const cm = Object.fromEntries(mem.map((m) => [m.profile_id, m.class_id]));
-  view(`${addForm("student")}<div class="card tw"><h3>الطلاب (${rows.length})</h3><table><tr><th class="n">الاسم</th><th>المستوى</th><th>السنة</th><th>الفصل</th><th>هاتف</th><th>ولي الأمر</th></tr>
-  ${rows.map((s) => `<tr><td class="n">${ed(s.id, "full_name", s.full_name)}</td><td><select data-f="level" data-id="${s.id}">${opts(LEVELS, s.level)}</select></td><td><select data-f="level_year" data-id="${s.id}">${opts([1, 2, 3, 4], s.level_year)}</select></td>
+  view(`${addForm("student")}<div class="card tw"><h3>الطلاب (${rows.length})</h3>${delBtn()}<table><tr><th class="n"><input type="checkbox" id="selall" style="width:auto;margin:0 0 0 6px">الاسم</th><th>المستوى</th><th>السنة</th><th>الفصل</th><th>هاتف</th><th>ولي الأمر</th></tr>
+  ${rows.map((s) => `<tr><td class="n">${selBox(s.id)}${ed(s.id, "full_name", s.full_name)}</td><td><select data-f="level" data-id="${s.id}">${opts(LEVELS, s.level)}</select></td><td><select data-f="level_year" data-id="${s.id}">${opts([1, 2, 3, 4], s.level_year)}</select></td>
   <td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td><td>${ed(s.id, "phone", s.phone)}</td><td>${ed(s.id, "guardian_phone", s.guardian_phone)}</td></tr>`).join("")}</table></div>`);
-  bindAdd("student", students);
+  bindAdd("student", students); bindDelete(students);
   $("#view").onchange = async (e) => { const t = e.target;
     if (t.dataset.f) return saveField(t);
     if (t.dataset.m !== undefined && t.dataset.m) { await sb.from("class_members").delete().eq("profile_id", t.dataset.m); if (t.value) { const { error } = await sb.from("class_members").insert({ profile_id: t.dataset.m, class_id: t.value }); error ? toast(error.message) : toast("تم تعيين الفصل"); } } };
@@ -204,9 +223,9 @@ async function staff() {
   const [cls, mem] = await Promise.all([q(sb.from("classes").select("id,name").order("name")), q(sb.from("class_members").select("profile_id,class_id"))]);
   const cm = Object.fromEntries(mem.map((m) => [m.profile_id, m.class_id]));
   const roleOpts = [["servant", "خادم"], ["assistant_secretary", "مساعد أمين خدمة"], ["secretary", "أمين خدمة"], ...(me.role === "leader" ? [["leader", "مدير التطبيق"]] : [])];
-  view(`${addForm("servant")}<div class="card tw"><h3>الخدام والإدارة (${rows.length})</h3><table><tr><th class="n">الاسم</th><th>التصنيف</th><th>هاتف</th><th>طالب في فصل</th></tr>
-  ${rows.map((s) => `<tr><td class="n">${ed(s.id, "full_name", s.full_name, s.role === "leader" && me.role !== "leader")}</td><td><select data-r="${s.id}" ${s.role === "leader" && me.role !== "leader" ? "disabled" : ""}>${opts(roleOpts, s.role)}</select></td><td>${ed(s.id, "phone", s.phone, s.role === "leader" && me.role !== "leader")}</td><td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td></tr>`).join("")}</table></div>`);
-  bindAdd("servant", staff);
+  view(`${addForm("servant")}<div class="card tw"><h3>الخدام والإدارة (${rows.length})</h3>${delBtn()}<table><tr><th class="n"><input type="checkbox" id="selall" style="width:auto;margin:0 0 0 6px">الاسم</th><th>التصنيف</th><th>هاتف</th><th>طالب في فصل</th></tr>
+  ${rows.map((s) => `<tr><td class="n">${selBox(s.id, s.id === me.id || (s.role === "leader" && me.role !== "leader"))}${ed(s.id, "full_name", s.full_name, s.role === "leader" && me.role !== "leader")}</td><td><select data-r="${s.id}" ${s.role === "leader" && me.role !== "leader" ? "disabled" : ""}>${opts(roleOpts, s.role)}</select></td><td>${ed(s.id, "phone", s.phone, s.role === "leader" && me.role !== "leader")}</td><td><select data-m="${s.id}"><option value="">—</option>${opts(cls.map((c) => [c.id, c.name]), cm[s.id])}</select></td></tr>`).join("")}</table></div>`);
+  bindAdd("servant", staff); bindDelete(staff);
   $("#view").onchange = async (e) => { const t = e.target; if (t.dataset.f) return saveField(t);
     if (t.dataset.m) { await sb.from("class_members").delete().eq("profile_id", t.dataset.m); if (t.value) { const { error } = await sb.from("class_members").insert({ profile_id: t.dataset.m, class_id: t.value }); return error ? toast(error.message) : toast("تم تسجيله طالبًا في الفصل"); } return toast("تم إلغاء تسجيله كطالب"); }
     if (!t.dataset.r) return; const a = await sb.from("user_roles").update({ role: t.value }).eq("user_id", t.dataset.r); const b = await sb.from("profiles").update({ role: t.value }).eq("id", t.dataset.r); a.error || b.error ? toast((a.error || b.error).message) : toast("تم تغيير التصنيف"); };
@@ -220,15 +239,17 @@ async function classes() {
 
 /* ---------- استيراد Excel ---------- */
 function importView() {
-  view(`<div class="card"><h3>استيراد الطلاب من Excel</h3><p class="mut">الأعمدة: الاسم، اسم المستخدم، كلمة المرور، العمر، رقم الهاتف، العنوان، رقم هاتف ولي الأمر، المستوى، سنة المستوى</p>
+  view(`<div class="card"><h3>استيراد الطلاب من Excel</h3><p class="mut">الأعمدة: الاسم، اسم المستخدم، كلمة المرور، العمر، رقم الهاتف، العنوان، رقم هاتف ولي الأمر، المستوى، سنة المستوى، الفصل (اختياري: اكتب اسم الفصل كما هو في التطبيق ليتسجّل الطالب فيه تلقائيًا)</p>
   <button class="btn sm alt" id="tpl">تنزيل نموذج فارغ</button><br><br><input type="file" id="xf" accept=".xlsx,.xls,.csv"><div id="log" style="margin-top:10px;white-space:pre-wrap"></div></div>`);
-  const H = ["الاسم", "اسم المستخدم", "كلمة المرور", "العمر", "رقم الهاتف", "العنوان", "رقم هاتف ولي الأمر", "المستوى", "سنة المستوى"];
+  const H = ["الاسم", "اسم المستخدم", "كلمة المرور", "العمر", "رقم الهاتف", "العنوان", "رقم هاتف ولي الأمر", "المستوى", "سنة المستوى", "الفصل"];
   $("#tpl").onclick = () => { const ws = XLSX.utils.aoa_to_sheet([H]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "الطلاب"); XLSX.writeFile(wb, "students-template.xlsx"); };
   $("#xf").onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return; const wb = XLSX.read(await f.arrayBuffer()); const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
     const log = $("#log"); log.textContent = `قراءة ${rows.length} صف…\n`; let ok = 0;
+    const clsRows = await q(sb.from("classes").select("id,name"));
+    const enroll = async (pid, r, i) => { const cn = String(r["الفصل"] ?? "").trim(); if (!cn) return; const c = clsRows.find((x) => x.name === cn); if (!c) { log.textContent += `صف ${i + 2}: الفصل «${cn}» غير موجود، تمت إضافة الطالب بدون فصل\n`; return; } const { error } = await sb.from("class_members").insert({ profile_id: pid, class_id: c.id }); if (error) log.textContent += `صف ${i + 2}: تعذر تسجيله في الفصل: ${error.message}\n`; };
     for (const [i, r] of rows.entries()) {
-      try { await callCreate({ full_name: String(r["الاسم"] ?? "").trim(), username: String(r["اسم المستخدم"] ?? "").trim(), password: String(r["كلمة المرور"] ?? ""), age: r["العمر"] ? +r["العمر"] : undefined, phone: r["رقم الهاتف"] ? String(r["رقم الهاتف"]) : undefined, address: r["العنوان"], guardian_phone: r["رقم هاتف ولي الأمر"] ? String(r["رقم هاتف ولي الأمر"]) : undefined, level: r["المستوى"], level_year: r["سنة المستوى"] ? +r["سنة المستوى"] : undefined, role: "student" }); ok++; }
+      try { const res = await callCreate({ full_name: String(r["الاسم"] ?? "").trim(), username: String(r["اسم المستخدم"] ?? "").trim(), password: String(r["كلمة المرور"] ?? ""), age: r["العمر"] ? +r["العمر"] : undefined, phone: r["رقم الهاتف"] ? String(r["رقم الهاتف"]) : undefined, address: r["العنوان"], guardian_phone: r["رقم هاتف ولي الأمر"] ? String(r["رقم هاتف ولي الأمر"]) : undefined, level: r["المستوى"], level_year: r["سنة المستوى"] ? +r["سنة المستوى"] : undefined, role: "student" }); await enroll(res.id, r, i); ok++; }
       catch (er) { log.textContent += `صف ${i + 2}: ${er.message}\n`; }
     }
     log.textContent += `تم استيراد ${ok} من ${rows.length}`;
